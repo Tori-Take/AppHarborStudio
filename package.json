@@ -1,17 +1,20 @@
 {
   "name": "appharbor-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "AppHarbor Studio — カートリッジ開発・検証スタジオ（フォルダ単独動作）",
   "scripts": {
     "predev": "node scripts/sync-types-if-parent-exists.js && node scripts/fetch-cartridges.js && node scripts/mount-cartridges.js",
     "dev": "node scripts/dev-supervisor.js",
-    "dev:raw": "next dev --webpack -p 3200 -H 0.0.0.0",
+    "predev:lan": "node scripts/sync-types-if-parent-exists.js && node scripts/fetch-cartridges.js && node scripts/mount-cartridges.js",
+    "dev:lan": "node scripts/dev-supervisor.js --lan",
+    "dev:raw": "next dev --webpack -p 3200 -H 127.0.0.1",
+    "dev:raw:lan": "next dev --webpack -p 3200 -H 0.0.0.0",
     "prebuild": "node scripts/sync-types-if-parent-exists.js && node scripts/fetch-cartridges.js && node scripts/mount-cartridges.js",
     "mount": "node scripts/mount-cartridges.js",
     "cart:fetch": "node scripts/fetch-cartridges.js",
     "build": "next build",
-    "start": "next start -p 3100",
+    "start": "next start -p 3100 -H 127.0.0.1",
     "lint": "eslint",
     "sync-types": "node scripts/sync-types.js",
     "verify-standalone": "node scripts/check-no-parent-imports.js",
@@ -21,7 +24,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@appharbor/sdk": "github:Tori-Take/appharbor-sdk#v0.5.3",
+    "@appharbor/sdk": "github:Tori-Take/appharbor-sdk#v0.6.0",
     "@base-ui/react": "^1.4.1",
     "@electric-sql/pglite": "^0.4.5",
     "@supabase/supabase-js": "^2.105.4",

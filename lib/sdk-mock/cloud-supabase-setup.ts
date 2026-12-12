@@ -5,7 +5,7 @@
  *   1. 環境変数の有無チェック (3 つすべて揃っているか)
  *   2. 接続テスト (PostgreSQL に SELECT 1)
  *   3. studio スキーマが存在するか確認
- *   4. PostgREST 権限の確認 (GRANT)
+ *   4. 権限の確認（service_role だけが入れること。anon / authenticated に残っていたら外す）
  *
  * Docker と異なり config.toml 操作は不要 (クラウドはダッシュボードで設定)。
  */
@@ -120,47 +120,62 @@ export async function setupCloudSupabase(): Promise<SetupResult> {
     })
   }
 
-  // 4. PostgREST の Exposed Schemas に studio を追加しているか確認
-  //    (API から直接確認する方法が無いため、GRANT の存在で間接確認)
+  // 4. 権限の確認（セキュリティ点検 S-1）
+  //    Studio は service_role のキーだけで studio に入る。基準は「service_role に USAGE があるか」。
+  //    anon（未ログイン）・authenticated（ログイン済み）に権限が残っていたら、公開キーだけで
+  //    studio の表に届く「開いている」状態なので閉じる（本体の lockdown と同じ形）。
   try {
     const res = await client.query(`
-      SELECT has_schema_privilege('anon', 'studio', 'USAGE') AS anon_usage,
+      SELECT has_schema_privilege('service_role', 'studio', 'USAGE') AS service_usage,
+             has_schema_privilege('anon', 'studio', 'USAGE') AS anon_usage,
              has_schema_privilege('authenticated', 'studio', 'USAGE') AS auth_usage
     `)
-    const row = res.rows[0] as { anon_usage: boolean; auth_usage: boolean }
-    if (row.anon_usage && row.auth_usage) {
-      steps.push({
-        name: 'grants',
-        status: 'ok',
-        detail: 'anon / authenticated ロールに USAGE 権限あり',
-      })
-    } else {
-      // 自動 GRANT を試みる
+    const row = res.rows[0] as { service_usage: boolean; anon_usage: boolean; auth_usage: boolean }
+
+    if (!row.service_usage) {
       try {
         await client.query(`
-          GRANT USAGE ON SCHEMA studio TO anon, authenticated, service_role;
-          GRANT ALL ON ALL TABLES IN SCHEMA studio TO anon, authenticated, service_role;
-          GRANT ALL ON ALL SEQUENCES IN SCHEMA studio TO anon, authenticated, service_role;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA studio
-            GRANT ALL ON TABLES TO anon, authenticated, service_role;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA studio
-            GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+          GRANT USAGE ON SCHEMA studio TO service_role;
+          GRANT ALL ON ALL TABLES IN SCHEMA studio TO service_role;
+          GRANT ALL ON ALL SEQUENCES IN SCHEMA studio TO service_role;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA studio GRANT ALL ON TABLES TO service_role;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA studio GRANT ALL ON SEQUENCES TO service_role;
         `)
-        steps.push({
-          name: 'grants',
-          status: 'warn',
-          detail: 'GRANT を適用しました (anon / authenticated / service_role)',
-        })
+        steps.push({ name: 'grants', status: 'warn', detail: 'service_role に studio の権限を付けました' })
       } catch (grantErr) {
         const msg = grantErr instanceof Error ? grantErr.message : String(grantErr)
-        steps.push({
-          name: 'grants',
-          status: 'error',
-          detail: `GRANT 失敗: ${msg}`,
-        })
+        steps.push({ name: 'grants', status: 'error', detail: `GRANT 失敗: ${msg}` })
         followUps.push('Supabase ダッシュボード > SQL Editor で以下を実行:')
-        followUps.push('  GRANT USAGE ON SCHEMA studio TO anon, authenticated, service_role;')
+        followUps.push('  GRANT USAGE ON SCHEMA studio TO service_role;')
       }
+    } else {
+      steps.push({ name: 'grants', status: 'ok', detail: 'service_role に USAGE 権限あり' })
+    }
+
+    if (row.anon_usage || row.auth_usage) {
+      try {
+        await client.query(`
+          REVOKE USAGE ON SCHEMA studio FROM anon, authenticated;
+          REVOKE ALL ON ALL TABLES    IN SCHEMA studio FROM anon, authenticated;
+          REVOKE ALL ON ALL SEQUENCES IN SCHEMA studio FROM anon, authenticated;
+          REVOKE ALL ON ALL FUNCTIONS IN SCHEMA studio FROM anon, authenticated;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA studio REVOKE ALL ON TABLES    FROM anon, authenticated;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA studio REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA studio REVOKE ALL ON FUNCTIONS FROM anon, authenticated;
+        `)
+        steps.push({
+          name: 'lockdown',
+          status: 'warn',
+          detail: 'anon / authenticated に studio の権限が残っていたので外しました（公開キーだけで届く状態だったため）',
+        })
+      } catch (revokeErr) {
+        const msg = revokeErr instanceof Error ? revokeErr.message : String(revokeErr)
+        steps.push({ name: 'lockdown', status: 'error', detail: `権限を外すのに失敗: ${msg}` })
+        followUps.push('Supabase ダッシュボード > SQL Editor で以下を実行:')
+        followUps.push('  REVOKE USAGE ON SCHEMA studio FROM anon, authenticated;')
+      }
+    } else {
+      steps.push({ name: 'lockdown', status: 'ok', detail: 'anon / authenticated は studio に届かない（閉じている）' })
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)

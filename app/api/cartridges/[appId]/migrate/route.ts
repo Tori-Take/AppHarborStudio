@@ -6,6 +6,8 @@ import { getCartridge } from '@/lib/cartridge-scanner'
 import { getReadyPg } from '@/lib/sdk-mock/pg'
 import { setupDockerSupabase, type SetupResult } from '@/lib/sdk-mock/docker-supabase-setup'
 import { setupCloudSupabase } from '@/lib/sdk-mock/cloud-supabase-setup'
+import { lintCartridge } from '@/lib/cartridge-lint'
+import { classifySchemaSql, splitSqlStatements, idToTablePrefix } from '@appharbor/sdk/kit'
 
 const BASE_SUPABASE_SQL = resolve(process.cwd(), 'lib', 'sdk-mock', 'db-base-supabase.sql')
 const BASE_TABLES = ['organizations', 'departments', 'profiles', 'apps'] as const
@@ -17,7 +19,10 @@ const BASE_TABLES = ['organizations', 'departments', 'profiles', 'apps'] as cons
  * Stage 2 (Docker) → 3 (Studio Cloud Supabase): target=studio-cloud
  *
  * 移行内容:
- *   1. schema.sql を適用 (冪等)
+ *   0. カートリッジの検査（@appharbor/sdk/kit）。エラーがあれば何もしない（S-2）
+ *   1. schema.sql を適用 (冪等)。文ごとに判定し、studio スキーマの中の文だけを
+ *      1つのトランザクションで実行する。search_path から public を外す（S-2）。
+ *      Storage の置き場づくりなど「自分の表の外」に触る文は実行せずに飛ばす
  *   2. PGlite にあるデータを SELECT して INSERT (冪等: ON CONFLICT DO NOTHING)
  *
  * 接続先:
@@ -207,6 +212,41 @@ export async function POST(
   const schemaSql = readFileSync(schemaPath, 'utf-8')
   const tableNames = extractTableNames(schemaSql)
 
+  // 0. 実行前の検査（セキュリティ点検 S-2）。エラーが1つでもあれば DB には触らない
+  const lint = lintCartridge(c.path)
+  const lintErrors = lint.issues.filter((i) => i.severity === 'error')
+  if (lintErrors.length > 0) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `カートリッジの検査でエラーが ${lintErrors.length} 件あるため、移行しません。Lint の画面で直してから、もう一度実行してください。`,
+        issues: lintErrors,
+        step: 'lint',
+      },
+      { status: 400 },
+    )
+  }
+
+  // 文ごとの判定。studio スキーマの中だけの文を実行し、外に触る文（Storage 等）は飛ばす
+  const prefix = (c.manifest?.tablePrefix ?? idToTablePrefix(c.manifest?.id ?? id)) + '_'
+  const statements = splitSqlStatements(schemaSql)
+  const classified = classifySchemaSql(schemaSql, { prefix, trust: 'internal' })
+  const runnable = statements.filter((_, i) => !classified[i].outside)
+  const skipped = classified.filter((r) => r.outside)
+    .map((r) => ({ line: r.line, kind: r.kind, text: r.text, reason: r.message ?? '' }))
+  const explicitPublic = classified.filter((r) => !r.outside && r.explicitPublic)
+  if (explicitPublic.length > 0) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: 'schema.sql に public. を明示した文があるため、移行しません（studio スキーマではなく public に当たってしまうため）。' +
+          '表の名前から public. を外してください: ' + explicitPublic.map((r) => `${r.line}行目`).join(', '),
+        step: 'lint',
+      },
+      { status: 400 },
+    )
+  }
+
   const connectionString = getConnectionString(body.target)
   if (!connectionString) {
     return NextResponse.json(
@@ -313,29 +353,25 @@ export async function POST(
       baseDataMigrated = !errors.some(e => BASE_TABLES.some(t => e.startsWith(`${t}:`)))
     }
 
-    // 3. カートリッジ schema.sql 適用 (studio スキーマで)
+    // 3. カートリッジ schema.sql 適用 (studio スキーマの中だけ・1つのトランザクションで)
+    //    search_path に public を入れない＝名前だけの文は studio に当たる。
+    //    extensions は gen_random_uuid 等の拡張関数のため。
+    //    3b. 権限は service_role だけに付ける（S-1。anon / authenticated には渡さない）
     if (baseSchemaApplied) {
       try {
-        await client.query(`set search_path to studio, public;\n${schemaSql}`)
+        await client.query('begin')
+        await client.query('set local search_path to studio, extensions')
+        for (const st of runnable) await client.query(st.text)
+        await client.query(`
+          grant all on all tables    in schema studio to service_role;
+          grant all on all sequences in schema studio to service_role;
+        `)
+        await client.query('commit')
         schemaApplied = true
       } catch (e) {
+        try { await client.query('rollback') } catch { /* ignore */ }
         const msg = e instanceof Error ? e.message : String(e)
-        errors.push(`cartridge-schema: ${msg}`)
-      }
-    }
-
-    // 3b. カートリッジテーブルにも PostgREST 用権限を再付与
-    //     (ALTER DEFAULT PRIVILEGES は新規作成にしか効かないため、
-    //      既に作られたテーブルにも明示的に GRANT)
-    if (schemaApplied) {
-      try {
-        await client.query(`
-          grant all on all tables    in schema studio to anon, authenticated, service_role;
-          grant all on all sequences in schema studio to anon, authenticated, service_role;
-        `)
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e)
-        errors.push(`grants: ${msg}`)
+        errors.push(`cartridge-schema: ${msg}（schema.sql の変更はすべて巻き戻しました）`)
       }
     }
 
@@ -393,6 +429,7 @@ export async function POST(
         step: 'apply',
         source,
         target: body.target,
+        skippedStatements: skipped,
       },
       { status: 500 },
     )
@@ -409,6 +446,7 @@ export async function POST(
     duration,
     source,
     target: body.target,
+    skippedStatements: skipped,
   })
 }
 

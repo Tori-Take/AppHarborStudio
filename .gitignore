@@ -4,6 +4,8 @@ out/
 # TypeScript の差分ビルドキャッシュ（生成物・コミット不要）
 *.tsbuildinfo
 .studio-db/
+# LAN モード（npm run dev:lan）の合い言葉。起動ごとに作り直す
+.studio-lan-key
 # fetch-cartridges.js で GitHub から取り込まれたカートリッジ
 cartridges/_installed/
 # ローカル開発用カートリッジ（任意で git 管理しても OK）

@@ -7,7 +7,7 @@ import { useFullscreenMode } from '@/lib/use-fullscreen-mode'
 import { PhaseIndicator } from '@/components/PhaseIndicator'
 import { NotificationBell } from '@/components/NotificationBell'
 
-type QrInfo = { localUrl: string; qrDataUrl: string }
+type QrInfo = { localUrl: string; qrDataUrl: string } | { lanMode: false }
 
 type RestartPhase = 'idle' | 'signal' | 'waiting' | 'failed'
 
@@ -82,17 +82,23 @@ export function PreviewNav() {
     fetch('/api/studio-env')
       .then((r) => r.ok ? r.json() : null)
       .then((j) => {
-        if (!cancelled && j?.localUrl) {
-          const fullUrl = `${j.localUrl}${window.location.pathname}?fullscreen=1`
-          fetch(`/api/studio/qr?url=${encodeURIComponent(fullUrl)}`)
-            .then((r) => r.ok ? r.json() : null)
-            .then((qrJ) => {
-              if (!cancelled && qrJ?.qrDataUrl) {
-                setQr({ localUrl: fullUrl, qrDataUrl: qrJ.qrDataUrl })
-              }
-            })
-            .catch(() => {})
+        if (cancelled || !j) return
+        if (!j.lanMode || !j.localUrl || !j.lanKey) {
+          // ふだんの起動（手元の PC だけ）。ボタンは出して、LAN モードでの起動方法を案内する
+          setQr({ lanMode: false })
+          return
         }
+        const shownUrl = `${j.localUrl}${window.location.pathname}?fullscreen=1`
+        // QR には合い言葉（k）を入れる。スマホは最初の1回で cookie に移す
+        const fullUrl = `${shownUrl}&k=${encodeURIComponent(j.lanKey)}`
+        fetch(`/api/studio/qr?url=${encodeURIComponent(fullUrl)}`)
+          .then((r) => r.ok ? r.json() : null)
+          .then((qrJ) => {
+            if (!cancelled && qrJ?.qrDataUrl) {
+              setQr({ localUrl: shownUrl, qrDataUrl: qrJ.qrDataUrl })
+            }
+          })
+          .catch(() => {})
       })
       .catch(() => {})
     return () => { cancelled = true }
@@ -354,9 +360,25 @@ export function PreviewNav() {
               boxShadow: '0 8px 32px rgba(0,0,0,0.3)',
             }}
           >
-            <p style={{ fontSize: 14, fontWeight: 500, color: '#0f172a' }}>スマホで QR コードをスキャン</p>
-            <img src={qr.qrDataUrl} alt="QR Code" width={200} height={200} />
-            <span style={{ fontSize: 12, color: '#64748b', fontFamily: 'ui-monospace, monospace' }}>{qr.localUrl}</span>
+            {'qrDataUrl' in qr ? (
+              <>
+                <p style={{ fontSize: 14, fontWeight: 500, color: '#0f172a' }}>スマホで QR コードをスキャン</p>
+                <img src={qr.qrDataUrl} alt="QR Code" width={200} height={200} />
+                <span style={{ fontSize: 12, color: '#64748b', fontFamily: 'ui-monospace, monospace' }}>{qr.localUrl}</span>
+                <span style={{ fontSize: 11, color: '#94a3b8', maxWidth: 280, textAlign: 'center' }}>
+                  QR には合い言葉が入っています。他の人に見せないでください。終わったら Studio を Ctrl+C で止めると、合い言葉も無効になります
+                </span>
+              </>
+            ) : (
+              <>
+                <p style={{ fontSize: 14, fontWeight: 500, color: '#0f172a' }}>スマホで試すには LAN モードで起動します</p>
+                <span style={{ fontSize: 12, color: '#475569', maxWidth: 300, lineHeight: 1.6 }}>
+                  ふだんの Studio は、この PC からだけ開ける設定です（同じ Wi-Fi やテザリングの他の機器から操作されないため）。
+                  スマホで試すときだけ、いまの Studio を止めて <code>npm run dev:lan</code> で起動してください。
+                  合い言葉入りの QR がここに出ます。
+                </span>
+              </>
+            )}
             <button
               onClick={() => setShowQr(false)}
               style={{

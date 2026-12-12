@@ -245,9 +245,19 @@ Studio ではロール切替 UI (`PermissionPanel`) で任意のユーザーに�
 ### 起動
 
 ```bash
-npm run dev       # supervisor 経由 (auto-sync + restart 対応)
+npm run dev       # supervisor 経由 (auto-sync + restart 対応)。127.0.0.1 だけで待ち受ける
+npm run dev:lan   # スマホ実機テスト用。LAN に開くが、全部の要求に合い言葉が要る
 npm run dev:raw   # Next.js 直接起動 (デバッグ用)
 ```
+
+### 誰の要求を通すか（2026-12-13・セキュリティ点検 S-6）
+
+Studio の API はログイン無しで、削除・git push・任意 SQL・外の DB への移行までできる。だから関所を `proxy.ts`（判定は `lib/studio-guard.ts`）に置いている:
+
+- ふだんは **127.0.0.1 だけ**で起動。Host 見出しが localhost / 127.0.0.1 / [::1] 以外は断る（DNS rebinding よけ）
+- `npm run dev:lan` のときだけ LAN に開く。起動ごとに合い言葉を作り（`.studio-lan-key`）、**全部の要求に合い言葉**を求める（cookie か `x-studio-key` 見出し）。スマホは「📱 スマホ」の QR（合い言葉入り）から、PC は起動画面に出る URL から開く。MCP は `.studio-lan-key` を読んで送る
+- API は、別のサイトからの呼び出し（Origin が違う・Sec-Fetch-Site が cross-site / same-site）を断る
+- 危ない API（`DANGEROUS_APIS`）は **Vercel 上では一律に断る**。新しい API を足したら、危ないものはこの一覧に足す
 
 ### カートリッジ開発の流れ
 
@@ -921,6 +931,8 @@ B 実行 → 本番 PR → 動作確認 → 動いた → 完了
 ---
 
 ## API ルート一覧
+
+> 危ない API（ファイル・git・プロセス・外の DB・GitHub・任意 SQL）は `lib/studio-guard.ts` の `DANGEROUS_APIS` にも載せる（Vercel 上で断るため）。
 
 | エンドポイント | メソッド | 用途 |
 |---|---|---|

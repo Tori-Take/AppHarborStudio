@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { decide, LAN_KEY_COOKIE, LAN_KEY_HEADER, LAN_KEY_QUERY } from '@/lib/studio-guard'
 
 /**
  * Studio の Next.js proxy (旧 middleware)
@@ -10,9 +11,37 @@ import { NextResponse, type NextRequest } from 'next/server'
  *
  *   2. 親ディレクトリ (AppHarbor 本体) の proxy.ts を Studio が拾わないようにする
  *      ためのスタブも兼ねる。
+ *
+ *   3. 誰の要求を通すかの関所（セキュリティ点検 S-6）。判定は lib/studio-guard.ts
  */
 export function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname
+
+  const verdict = decide({
+    pathname,
+    method:       request.method,
+    host:         request.headers.get('host'),
+    origin:       request.headers.get('origin'),
+    secFetchSite: request.headers.get('sec-fetch-site'),
+    presentedKey: request.headers.get(LAN_KEY_HEADER) ?? request.cookies.get(LAN_KEY_COOKIE)?.value ?? null,
+    queryKey:     request.nextUrl.searchParams.get(LAN_KEY_QUERY),
+    env: {
+      vercel: !!process.env.VERCEL,
+      lanKey: process.env.STUDIO_LAN_KEY || null,
+    },
+  })
+  if (verdict.action === 'deny') {
+    return NextResponse.json({ ok: false, error: verdict.reason }, { status: verdict.status })
+  }
+  if (verdict.action === 'set-key-and-redirect') {
+    const clean = request.nextUrl.clone()
+    clean.searchParams.delete(LAN_KEY_QUERY)
+    const res = NextResponse.redirect(clean)
+    res.cookies.set(LAN_KEY_COOKIE, process.env.STUDIO_LAN_KEY!, {
+      httpOnly: true, sameSite: 'lax', path: '/',
+    })
+    return res
+  }
   let appId: string | null = null
 
   // /org/[slug]/apps/[appId]/...
