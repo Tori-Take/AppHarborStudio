@@ -9,7 +9,7 @@
 | 問い | 決まったこと |
 |---|---|
 | 1 置き場（Storage）の扱い | 社内（`trust: internal`）のカートリッジは**警告どまり**、社外はエラー。Studio の移行（Stage 2→3）は置き場づくりの文を**実行せずに飛ばす** |
-| 2 大画面テスト v0.1.12 が不合格 | 大画面テストのリポジトリで版を **v0.1.13** に上げてタグを付け、登録簿をそれに向ける |
+| 2 大画面テスト v0.1.12 が不合格 | 大画面テストのリポジトリで版を **v0.1.14**（v0.1.13 の印は既に別の中身＝v0.1.12 と同じものに付いていたので、動かさず一つ先へ） に上げてタグを付け、登録簿をそれに向ける |
 | 3 誰でも開ける Vercel の Studio | とりさんが Vercel で **Deployment Protection** を入れる（手順は 6章）。コードでも Vercel 上の危ない操作を断る |
 | 4 本体の SDK の版上げ | この札の本体 PR に含める（`package.json`・`package-lock.json` の SDK の行） |
 
@@ -73,7 +73,7 @@
 触るのは S-4 の3ファイル＋登録簿＋説明の docs＋ `package.json`/`package-lock.json`（SDK の行と、本体の決まりによる `version` の行）。
 
 **S-4**
-- `cartridges-registry.yaml`：installed の全項目に `commit:`（40桁）を併記。冒頭の説明に「trust 未指定は external」「commit 必須」を書く。daigamen-test を v0.1.13 に
+- `cartridges-registry.yaml`：installed の全項目に `commit:`（40桁）を併記。冒頭の説明に「trust 未指定は external」「commit 必須」を書く。daigamen-test を v0.1.14 に
 - `scripts/fetch-cartridges.js`（ビルド前）：
   - installed なのに `commit:` が無い／取ってきた中身のコミットが一致しない → **ビルド失敗**
   - 取ってきたカートリッジを SDK の検査にかけ、エラーがあれば**ビルド失敗**（`trust` 未指定は external。external で `privileged` もエラー）
@@ -85,13 +85,13 @@
 
 ### 2-4. 大画面テスト（`daigamen-test`）
 
-- `manifest.json` の version を 0.1.13 にして main へ1コミット、`v0.1.13` のタグを打つ（本番は変わらない。本体の登録簿が main に入ったときに使われる）
+- `manifest.json` の version を 0.1.14 にして main へコミット、`v0.1.14` のタグを打つ（本番は変わらない。本体の登録簿が main に入ったときに使われる）
 
 ## 3. 出す順（足す側が先）
 
 1. **SDK** PR → マージ → タグ `v0.6.0`（消費側は `#v0.6.0`）
 2. **Studio** PR（SDK v0.6.0 を使う）→ マージ → タグ `v0.2.0`
-3. **大画面テスト** v0.1.13 のタグ（PR なし。1コミット＋タグ）
+3. **大画面テスト** v0.1.14 のタグ（PR なし。1コミット＋タグ）
 4. **本体** PR（#201・#202 の後の main に載せ直す）→ マージ＝本番のビルドが新しい検査で動く → タグ `v1.1.6`
 
 マージはどれも司令塔の「答え：マージして」の後。
@@ -112,7 +112,7 @@
 | vehicle-equipment | 合格 | 警告2 |
 | versus-space-invaders | 合格 | 警告4 |
 | cartridge-template（scoped） | 合格 | 0 |
-| **daigamen-test v0.1.12（登録簿の今の指し先）** | **不合格（21件）** | 今の検査でも不合格。v0.1.13 で解消 |
+| **daigamen-test v0.1.12（登録簿の今の指し先）** | **不合格（21件）** | 今の検査でも不合格。v0.1.14 で解消（エラー0・警告2） |
 
 - patrol-navi は登録簿では `mode: local`（本体に直接置いた写し）なので、**本体のビルド前の検査には掛からない**。Studio の検査画面と移行・本体への PR 作成では止まる。直すかは司令塔が決める（直し方の案：関数名を `patrol_set_corrective_updated_at` に、`apps` への INSERT を消す）
 - わざと悪く書いた見本（報告書の「すり抜け」の書き方 10 種と危ない SQL 15 種）は全部止まり、正しい書き方（`import type`・`NODE_ENV`・文字列の中の import）は止まらないことを確認した
