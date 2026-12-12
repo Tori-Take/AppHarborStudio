@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { spawnSync } from 'child_process'
 import { networkInterfaces } from 'os'
 import { resolve } from 'path'
-import QRCode from 'qrcode'
 import { resolveCartridgesPath } from '@/lib/config'
 
 const VIRTUAL_IF = /vethernet|virtual|wsl|hyper.v|vmware|virtualbox|docker|loopback|tunnel|teredo|isatap/i
@@ -52,16 +51,13 @@ export async function GET() {
     }
   } catch { /* ignore */ }
 
-  const localIp = getLocalIp()
+  // スマホ実機テスト用の URL は LAN モード（npm run dev:lan）のときだけ返す。
+  // ふだんの Studio は 127.0.0.1 だけで待ち受けるので、スマホからは届かない。
+  // LAN モードでは合い言葉（lanKey）を付けた URL でないと開けない（lib/studio-guard.ts）。
+  const lanKey = process.env.STUDIO_LAN_KEY || null
+  const localIp = lanKey ? getLocalIp() : null
   const port = process.env.PORT ?? '3200'
   const localUrl = localIp ? `http://${localIp}:${port}` : null
-
-  let qrDataUrl: string | null = null
-  if (localUrl) {
-    try {
-      qrDataUrl = await QRCode.toDataURL(localUrl, { width: 160, margin: 2 })
-    } catch { /* ignore */ }
-  }
 
   // 新規カートリッジ作成時のデフォルト親フォルダ (Studio の親)
   // 例: C:/.../Projects/AppHarbor-Studio → C:/.../Projects
@@ -74,7 +70,8 @@ export async function GET() {
     branch,
     inSync,
     nodeEnv: process.env.NODE_ENV ?? 'unknown',
+    lanMode: !!lanKey,
     localUrl,
-    qrDataUrl,
+    lanKey,
   })
 }

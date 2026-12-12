@@ -78,23 +78,42 @@ end;
 $$;
 
 -- ============================================================
--- PostgREST 経由のアクセス権限
+-- アクセス権限（セキュリティ点検 S-1・2026-12-13）
 --
--- supabase/config.toml の [api] schemas = [..., "studio"] で
--- studio スキーマを公開するだけでは権限不足になるため、
--- anon / authenticated / service_role に明示的に付与する。
+-- Studio は studio スキーマに service_role のキーだけで入る
+-- （lib/sdk-mock/supabase-real.ts）。service_role は RLS を素通りするので、
+-- anon（未ログイン）・authenticated（ログイン済み）には何も渡さない。
+-- 以前は両者に全権限を渡していたため、公開キーだけで studio の表を
+-- 読み書き削除できた。本体の 20260726220900_lockdown_studio_schema.sql と同じ形に揃える。
 -- ============================================================
 
-grant usage on schema studio to anon, authenticated, service_role;
+grant usage on schema studio to service_role;
+grant all on all tables    in schema studio to service_role;
+grant all on all sequences in schema studio to service_role;
+grant all on all functions in schema studio to service_role;
 
-grant all on all tables    in schema studio to anon, authenticated, service_role;
-grant all on all sequences in schema studio to anon, authenticated, service_role;
-grant all on all functions in schema studio to anon, authenticated, service_role;
+revoke usage on schema studio from anon, authenticated;
+revoke all on all tables    in schema studio from anon, authenticated;
+revoke all on all sequences in schema studio from anon, authenticated;
+revoke all on all functions in schema studio from anon, authenticated;
 
--- 新しく作るテーブル/シーケンスにも自動で同じ権限が付くようにする
-alter default privileges in schema studio
-  grant all on tables to anon, authenticated, service_role;
-alter default privileges in schema studio
-  grant all on sequences to anon, authenticated, service_role;
-alter default privileges in schema studio
-  grant all on functions to anon, authenticated, service_role;
+-- 新しく作る表・シーケンス・関数も、service_role だけに付ける
+alter default privileges in schema studio grant  all on tables    to service_role;
+alter default privileges in schema studio grant  all on sequences to service_role;
+alter default privileges in schema studio grant  all on functions to service_role;
+alter default privileges in schema studio revoke all on tables    from anon, authenticated;
+alter default privileges in schema studio revoke all on sequences from anon, authenticated;
+alter default privileges in schema studio revoke all on functions from anon, authenticated;
+
+-- 全表で RLS を有効に（決まりが無い＝anon・authenticated は全部拒否。service_role は素通り）
+do $$
+declare r record;
+begin
+  for r in
+    select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'studio' and c.relkind = 'r'
+  loop
+    execute format('alter table studio.%I enable row level security', r.relname);
+  end loop;
+end;
+$$;

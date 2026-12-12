@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import { getCartridge } from '@/lib/cartridge-scanner'
+import { lintCartridge } from '@/lib/cartridge-lint'
 import {
   createCartridgeInstallPr,
   listExistingCartridgeMigrations,
@@ -66,6 +67,20 @@ export async function POST(
   const entry = getCartridge(safe)
   if (!entry) {
     return NextResponse.json({ ok: false, error: `cartridge ${safe} not found` }, { status: 404 })
+  }
+
+  // 本体へ出す前の検査（セキュリティ点検 S-5）。schema.sql は本体の migrations に写され、
+  // main に入ると本番 DB に当たる。エラーがあれば PR もタグも作らない
+  const lintErrors = lintCartridge(entry.path).issues.filter((i) => i.severity === 'error')
+  if (lintErrors.length > 0) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `カートリッジの検査でエラーが ${lintErrors.length} 件あるため、AppHarbor への PR は作りません。Lint の画面で直してから、もう一度実行してください。`,
+        issues: lintErrors,
+      },
+      { status: 400 },
+    )
   }
 
   const version = (entry.manifest?.version as string | undefined) ?? '0.1.0'

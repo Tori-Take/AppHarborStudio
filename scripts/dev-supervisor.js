@@ -21,9 +21,18 @@
  *
  * このスクリプトは npm run dev のエントリポイント。supervisor 経由したくない時は
  * `npm run dev:raw` を使う。
+ *
+ * LAN モード（npm run dev:lan ＝ --lan）:
+ *   ふだんは 127.0.0.1 だけで起動する（同じ Wi-Fi・テザリングの他の機器から届かない）。
+ *   スマホ実機テストのときだけ --lan で 0.0.0.0 に開く。そのときは起動ごとに合い言葉を作り、
+ *   子プロセスの環境変数 STUDIO_LAN_KEY と .studio-lan-key（gitignore）に置く。
+ *   proxy.ts が全部の要求に合い言葉を求める（lib/studio-guard.ts）。
+ *   合い言葉入りの URL は起動時にこの画面に出し、Studio の「📱 スマホ」の QR にも入る。
  */
 
 const { spawn } = require('child_process')
+const { randomBytes } = require('crypto')
+const { writeFileSync } = require('fs')
 const { existsSync, rmSync, statSync, watch, copyFileSync, mkdirSync, readdirSync, unlinkSync } = require('fs')
 const { join, resolve, relative, dirname, sep } = require('path')
 
@@ -31,6 +40,10 @@ const STUDIO_ROOT = process.cwd()
 const FLAG_FILE   = join(STUDIO_ROOT, '.studio-restart-flag')
 const NEXT_DIR    = join(STUDIO_ROOT, '.next')
 const PLAY_BASE   = join(STUDIO_ROOT, 'app', 'org', '[slug]', 'apps')
+const LAN_KEY_FILE = join(STUDIO_ROOT, '.studio-lan-key')
+const LAN_MODE    = process.argv.includes('--lan')
+// 再起動（restart-dev）をまたいでも同じ合い言葉を使う（スマホの cookie を無駄にしない）
+const LAN_KEY     = LAN_MODE ? randomBytes(18).toString('base64url') : null
 
 let child         = null
 let lastFlagMTime = 0
@@ -53,12 +66,19 @@ function runMount() {
 
 async function spawnChild() {
   await runMount()  // dev 起動前に必ず最新のカートリッジファイルをマウント
-  console.log('\n[supervisor] 🟢 next dev を起動します')
-  child = spawn('npm', ['run', 'dev:raw'], {
+  console.log(`\n[supervisor] 🟢 next dev を起動します（${LAN_MODE ? 'LAN モード：同じネットワークのスマホから届く・合い言葉つき' : '手元の PC だけ'}）`)
+  child = spawn('npm', ['run', LAN_MODE ? 'dev:raw:lan' : 'dev:raw'], {
     cwd:   STUDIO_ROOT,
     stdio: 'inherit',
     shell: true,
+    env:   LAN_MODE ? { ...process.env, STUDIO_LAN_KEY: LAN_KEY } : { ...process.env, STUDIO_LAN_KEY: '' },
   })
+  if (LAN_MODE) {
+    const port = process.env.PORT ?? '3200'
+    console.log('[supervisor] 🔑 LAN モードの合い言葉を作りました。この PC のブラウザでは次の URL から開いてください:')
+    console.log(`[supervisor]    http://localhost:${port}/?k=${LAN_KEY}`)
+    console.log('[supervisor]    スマホは Studio の「📱 スマホ」の QR から（合い言葉入り）。終わったら Ctrl+C で止めてください')
+  }
   child.on('exit', (code, sig) => {
     if (shuttingDown || restarting) return
     console.log(`\n[supervisor] dev process が終了 (code=${code}, sig=${sig})。supervisor も終了します。`)
@@ -296,6 +316,7 @@ async function shutdown(sig) {
   console.log(`\n[supervisor] ${sig} を受信、子プロセスを終了します...`)
   stopCartridgeWatcher()
   await killChild()
+  try { rmSync(LAN_KEY_FILE, { force: true }) } catch { /* */ }
   process.exit(0)
 }
 
@@ -304,6 +325,12 @@ process.on('SIGTERM', () => shutdown('SIGTERM'))
 
 // 起動時に古い flag が残っていれば消す
 try { rmSync(FLAG_FILE, { force: true }) } catch { /* */ }
+
+// LAN モードの合い言葉を置く（MCP サーバーが読む）。LAN でなければ古いものを消す
+try {
+  if (LAN_MODE) writeFileSync(LAN_KEY_FILE, LAN_KEY + '\n', { encoding: 'utf-8', mode: 0o600 })
+  else rmSync(LAN_KEY_FILE, { force: true })
+} catch { /* */ }
 
 ;(async () => {
   await spawnChild()

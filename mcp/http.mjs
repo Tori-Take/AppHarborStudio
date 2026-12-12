@@ -6,10 +6,27 @@
  * 念のため接続先自体もローカル限定にしておく。
  */
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 // npm run dev（dev-supervisor.js）は 3200 で next dev を起動する。
 // 3100 は npm run start（ビルド後の本番相当起動）専用のポートで、
 // 開発中に実際に叩くべきなのは 3200 の方（実測で確認済み）。
-const BASE_URL = process.env.STUDIO_BASE_URL || 'http://localhost:3200'
+// Studio はふだん 127.0.0.1 だけで待ち受ける（localhost が ::1 に解決されて繋がらないのを避ける）
+const BASE_URL = process.env.STUDIO_BASE_URL || 'http://127.0.0.1:3200'
+
+// LAN モード（npm run dev:lan）中は Studio が全部の要求に合い言葉を求める。
+// dev-supervisor.js が Studio の直下に置く .studio-lan-key を読んで見出しで送る。
+const LAN_KEY_FILE = join(dirname(fileURLToPath(import.meta.url)), '..', '.studio-lan-key')
+function lanKeyHeader() {
+  try {
+    const key = readFileSync(LAN_KEY_FILE, 'utf-8').trim()
+    return key ? { 'x-studio-key': key } : {}
+  } catch {
+    return {}
+  }
+}
 
 function assertLocalhost(urlString) {
   const u = new URL(urlString)
@@ -34,7 +51,7 @@ export async function studioFetch(path, opts = {}) {
   try {
     res = await fetch(url, {
       ...opts,
-      headers: { 'content-type': 'application/json', ...(opts.headers || {}) },
+      headers: { 'content-type': 'application/json', ...lanKeyHeader(), ...(opts.headers || {}) },
     })
   } catch (e) {
     throw new Error(
