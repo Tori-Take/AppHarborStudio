@@ -84,7 +84,7 @@ export async function requirePlatformAdmin() {
  *   1. .studio-db/app-permissions.json の override を返す
  *   2. (互換) zustand store の appRoles[appId] (まだ使うコードが残っていた場合用)
  *   3. manifest.permissions[default=true].id (カートリッジ作者の宣言した既定ロール)
- *   4. 'member' (最終フォールバック・通常ここに来ない)
+ *   4. null（権限が解決できない＝本体と同じく開けない。以前は manifest に無い 'member' を返していた）
  *
  * 注意: 旧仕様の「org-admin → admin 自動昇格」は廃止。代わりに PlayButton が
  * 起動時に「先頭ユーザーに admin」を file 経由で付与する。
@@ -100,7 +100,7 @@ export async function getAppRole(args: {
   const override = await getOverrideRole(args.appId, args.userId)
   if (override) return override
   if (u.appRoles[args.appId]) return u.appRoles[args.appId]
-  return getManifestDefaultRole(args.appId) ?? 'member'
+  return getManifestDefaultRole(args.appId) ?? null
 }
 
 // 権限エラーの構造化 payload は別モジュール（client から safe に import 可能）
@@ -201,7 +201,11 @@ export function getAdminSupabase(): any {
   return getLazySupabaseClient()
 }
 
+/**
+ * 本体（AppHarbor）と同じく Promise を返す。`await` を忘れたコードは Studio でも落ちる
+ * （以前は同期で返していたため、await 忘れが Studio・検査では見つからず本番だけで落ちた）。
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function createServerSupabase(): any {
+export async function createServerSupabase(): Promise<any> {
   return getLazySupabaseClient()
 }

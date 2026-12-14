@@ -60,7 +60,7 @@ ${[errorsSection, warnsSection].filter(Boolean).join('\n\n')}
 2. **\`@/components/ui/*\` (shadcn/ui)**: 自前のシンプルな <button>, <input> 等で書き直し（インライン style）
 3. **\`@/types/*\`**: そのカートリッジ内で必要な型を直接定義
 4. **\`lucide-react\` 等のアイコン**: 絵文字（📋 ✓ ⚠ など）or 自前 SVG で代替
-5. **DB アクセス**: 必ず \`@/sdk\` の \`getAdminSupabase()\` / \`createServerSupabase()\` 経由
+5. **DB アクセス**: 必ず \`@/sdk\` の \`await createServerSupabase()\` 経由（\`getAdminSupabase()\` は manifest に dataAccess: "privileged" があるときだけ）
 
 ## 完了条件
 
