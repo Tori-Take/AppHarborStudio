@@ -73,3 +73,37 @@ export function updateRegistryRef(yaml: string, cartridgeId: string, newRef: str
   }
   return result.join('\n')
 }
+
+/**
+ * registry YAML の指定カートリッジの `commit:` 行を newCommit にする（無ければ ref 行の直後に足す）。
+ * 本体の登録簿は ref（固定タグ）と commit（そのタグの40桁）が揃っていないと検査・ビルドで止まる。
+ * 対象が見つからなければ throw する。
+ */
+export function updateRegistryCommit(yaml: string, cartridgeId: string, newCommit: string): string {
+  if (!/^[0-9a-f]{40}$/.test(newCommit)) throw new Error(`commit の形が不正: ${newCommit}`)
+  const lines = yaml.split(/\r?\n/)
+  const escapedId = cartridgeId.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')
+  const idRe = new RegExp(`^\\s+-\\s+id:\\s*${escapedId}\\s*$`)
+  const anyIdRe = /^\s+-\s+id:\s*/
+  const start = lines.findIndex((l) => idRe.test(l))
+  if (start < 0) throw new Error(`cartridge "${cartridgeId}" not found in registry YAML`)
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    if (anyIdRe.test(lines[i]) || /^\S/.test(lines[i])) { end = i; break }
+  }
+  for (let i = start + 1; i < end; i++) {
+    const m = lines[i].match(/^(\s+commit:\s*).*$/)
+    if (m) {
+      lines[i] = `${m[1]}${newCommit}`
+      return lines.join('\n')
+    }
+  }
+  for (let i = start + 1; i < end; i++) {
+    const m = lines[i].match(/^(\s+)ref:\s*.+$/)
+    if (m) {
+      lines.splice(i + 1, 0, `${m[1]}commit: ${newCommit}`)
+      return lines.join('\n')
+    }
+  }
+  throw new Error(`cartridge "${cartridgeId}" に ref 行がありません`)
+}

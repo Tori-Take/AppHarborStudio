@@ -21,6 +21,7 @@ import {
   nextTag,
   createTag,
   getRepoDefaultBranchHead,
+  resolveRefToCommit,
 } from '@/lib/github/github-ref'
 
 /**
@@ -173,6 +174,7 @@ export async function POST(
         installMode: 'update',
         bumpRef: true,
         newTag,
+        newCommit: headData.sha,
         includeMigration,
       })
       return NextResponse.json({
@@ -219,7 +221,7 @@ export async function POST(
       return NextResponse.json(
         {
           ok: false,
-          error: 'schema.sql と schema.released.sql に差分がありません。スキーマ変更がない場合はカートリッジリポに git push するだけで本番に反映されます (fetch-cartridges 経由)。',
+          error: 'schema.sql と schema.released.sql に差分がありません。スキーマ変更がない場合は「版を上げる（bumpRef）」で、タグを打って登録簿の ref・commit を上げる PR を作ってください（カートの main に push しただけでは本番は変わりません）。',
           mode: installMode,
         },
         { status: 400 },
@@ -241,9 +243,32 @@ export async function POST(
 
   // PR 作成
   try {
+    // 初回は、カートの main の先頭にタグ（manifest の版）を打ってから登録簿に ref: <タグ>・commit: <40桁> で書く。
+    // ref: main で登録すると本体の審査・ビルドで断られる（本番は固定タグしか読まない）。
+    let initialTag: string | undefined
+    let initialCommit: string | undefined
+    if (installMode === 'initial') {
+      const existingTags = await listTags(token, cartridgeRepo)
+      const head = await getRepoDefaultBranchHead(token, cartridgeRepo)
+      const wanted = `v${version.replace(/^v/, '')}`
+      if (existingTags.includes(wanted)) {
+        const tagged = await resolveRefToCommit(token, cartridgeRepo, wanted)
+        if (tagged !== head.sha) {
+          return NextResponse.json({
+            ok: false,
+            error: `タグ ${wanted} は既にあり、main の先頭と違うコミットを指しています。manifest.json の version を上げてから、もう一度実行してください。`,
+          }, { status: 400 })
+        }
+        initialTag = wanted
+      } else {
+        initialTag = wanted
+        await createTag(token, cartridgeRepo, initialTag, head.sha)
+      }
+      initialCommit = head.sha
+    }
     const result = await createCartridgeInstallPr(token, {
       cartridgeRepo,
-      cartridgeRef: 'main',
+      cartridgeRef: initialTag ?? 'main',
       targetRepo,
       targetBase: targetBranch,
       cartridgeId: safe,
@@ -251,6 +276,8 @@ export async function POST(
       schemaVersion,
       migrationSql,
       installMode,
+      newTag: initialTag,
+      newCommit: initialCommit,
     })
     return NextResponse.json({
       ok: true,

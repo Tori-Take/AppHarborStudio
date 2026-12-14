@@ -218,8 +218,11 @@ Studio ではロール切替 UI (`PermissionPanel`) で任意のユーザーに�
 | `requirePlatformAdmin()` | プラットフォーム管理者チェック |
 | `requireApp(slug, appId)` | アプリコンテキスト取得 + ロールチェック |
 | `getAppRole(slug, appId, userId)` | ユーザーのアプリロール取得 |
-| `createServerSupabase()` | PGlite ラップの Supabase 互換クライアント (サーバー用) |
-| `getAdminSupabase()` | RLS スキップの管理者クライアント |
+| `createServerSupabase()` | PGlite ラップの Supabase 互換クライアント (サーバー用)。**本体と同じく Promise を返す（`await` 必須）** |
+| `getAdminSupabase()` | RLS スキップの管理者クライアント（manifest に `dataAccess: "privileged"` を書いたカートだけ） |
+
+権限が解決できないとき `getAppRole` は `null` を返し、`requireApp` は開けない（本体は 404。以前は manifest に無い `'member'` を返していた）。
+RLS が本当に効くかは **厳格モード（strict）を ON にして** 確かめる。既定は切（RLS を素通り）。
 
 ### クエリの流れ
 
@@ -786,7 +789,8 @@ Stage 4 → 5: プラットフォーム変更 (Studio → AppHarbor)
 [Stage 1 → 2] supabase start + supabase db push   (Docker)
 [Stage 2 → 3] supabase db push --linked            (Studio プロジェクト)
 [Stage 3 → 4] git push + Studio Vercel が registry から fetch
-[Stage 4 → 5] AppHarbor 本体で supabase db push --linked (本番プロジェクト)
+[Stage 4 → 5] カートでタグを打つ → AppHarbor 本体の registry の ref（タグ）と commit（40桁）を上げる PR
+              （DB 変更があれば本体 supabase/migrations/ にも足す。本体の main に入ると本番 DB に自動で当たる）
               + AppHarbor 本体の registry に登録 + git push
 ```
 
@@ -851,7 +855,7 @@ Stage 5 完了後でもカートリッジは継続的に改修される (バグ�
 
 | 改修内容 | 必要な作業 |
 |---|---|
-| **画面・ロジックのみ** (routes/ 等) | カートリッジリポに git push するだけ。AppHarbor の Vercel ビルド時に `fetch-cartridges` が自動取り込み |
+| **画面・ロジックのみ** (routes/ 等) | manifest の版を上げてタグを打ち、本体の registry の `ref`・`commit` を上げる PR（Studio の「版を上げる」ボタン）。**カートの main に push しただけでは本番は変わらない**（本体は固定タグしか読まない。2026-12-14 に統一） |
 | **schema 変更を含む** | Studio が migration 差分を生成 → AppHarbor リポに PR → 本番適用 |
 
 ### schema 変更フロー (Plan B: スナップショット差分方式)
@@ -894,7 +898,7 @@ B 実行 → 本番 PR → 動作確認 → 動いた → 完了
 | ALTER SQL の生成 | Studio |
 | 破壊的変更の警告 | Studio |
 | 「これで正しいか」の判断 | **人間** (PR レビュー) |
-| 本番適用 | **人間** (`supabase db push --linked`) |
+| 本番適用 | **人間**が PR をマージ（本体の main に入ると `db-push.yml` が本番 DB に自動で流す。手で `db push` しない） |
 
 → **自動化するのは「機械的な差分計算」だけ**。判断は常に人間。
 

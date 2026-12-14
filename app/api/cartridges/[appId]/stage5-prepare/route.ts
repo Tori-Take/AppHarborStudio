@@ -156,8 +156,8 @@ export async function GET(
   const registryEntry = isUpdateMode
     ? '(既に AppHarbor に登録済み — registry の ref は更新 PR で自動 bump されます)'
     : repoSlug
-      ? `  - id: ${safe}\n    repo: ${repoSlug}\n    ref: main\n    version: "${version}"\n    mode: installed\n    enabled: true`
-      : `  - id: ${safe}\n    repo: YOUR_GITHUB_USER/${safe}\n    ref: main\n    version: "${version}"\n    mode: installed\n    enabled: true`
+      ? `  - id: ${safe}\n    repo: ${repoSlug}\n    ref: <固定タグ 例 v0.1.0>\n    commit: <そのタグの40桁>\n    version: "${version}"\n    mode: installed\n    enabled: true`
+      : `  - id: ${safe}\n    repo: YOUR_GITHUB_USER/${safe}\n    ref: <固定タグ 例 v0.1.0>\n    commit: <そのタグの40桁>\n    version: "${version}"\n    mode: installed\n    enabled: true`
 
   const allOk = checks.every(c => c.ok)
 

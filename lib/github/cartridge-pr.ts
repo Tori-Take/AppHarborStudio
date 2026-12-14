@@ -12,7 +12,7 @@
  * Octokit を使わず raw fetch のみで実装 (依存最小化)。
  */
 
-import { updateRegistryRef } from './registry-yaml'
+import { updateRegistryRef, updateRegistryCommit } from './registry-yaml'
 
 const GH_API = 'https://api.github.com'
 
@@ -56,8 +56,10 @@ export type InstallPrOptions = {
   installMode: 'initial' | 'update'
   /** bumpRef モード: タグ作成 + registry の ref bump のみ (migration は changeKind 次第) */
   bumpRef?: boolean
-  /** bumpRef 時の新タグ名 (外部で決定済み) */
+  /** 登録簿に書く固定タグ（初回・bump とも必須。外部で作成済み） */
   newTag?: string
+  /** newTag が指すコミットの40桁（本体の登録簿の commit:。初回・bump とも必須） */
+  newCommit?: string
   /** bumpRef 時: migration SQL を含めるか (changeKind=schema の場合のみ true) */
   includeMigration?: boolean
 }
@@ -207,12 +209,16 @@ export async function listExistingCartridgeMigrations(
   }
 }
 
-/** registry に新エントリ 1 行を追加した文字列を返す */
-function appendRegistryEntry(yaml: string, cartridgeId: string, cartridgeRepo: string, ref: string): string {
+/**
+ * registry に新エントリを追加した文字列を返す。
+ * ref は固定タグ・commit はその40桁（本体の審査・ビルドが両方を必須にしている）。
+ * trust は書かない（省略＝external＝マスターキー不可の安全側。社内扱いにするなら人が PR で足す）。
+ */
+function appendRegistryEntry(yaml: string, cartridgeId: string, cartridgeRepo: string, ref: string, commit: string): string {
   // 既にエントリがあるなら何もしない
   const existsRe = new RegExp(`^\\s+-\\s+id:\\s*${cartridgeId.replace(/[-/\\^$*+?.()|[\\]{}]/g, '\\$&')}\\s*$`, 'm')
   if (existsRe.test(yaml)) return yaml
-  const block = `\n  - id: ${cartridgeId}\n    repo: ${cartridgeRepo}\n    ref: ${ref}\n    mode: installed\n    enabled: true\n`
+  const block = `\n  - id: ${cartridgeId}\n    repo: ${cartridgeRepo}\n    ref: ${ref}\n    commit: ${commit}\n    mode: installed\n    enabled: true\n`
   return yaml.trimEnd() + '\n' + block
 }
 
@@ -247,7 +253,11 @@ export async function createCartridgeInstallPr(
       token, 'GET', `/repos/${opts.targetRepo}/contents/cartridges-registry.yaml?ref=${targetBase}`,
     )
     const currentYaml = Buffer.from(cur.content, 'base64').toString('utf-8')
-    const newYaml = updateRegistryRef(currentYaml, opts.cartridgeId, opts.newTag!)
+    if (!opts.newTag || !opts.newCommit) throw new Error('ref-bump には newTag と newCommit が要ります')
+    const newYaml = updateRegistryCommit(
+      updateRegistryRef(currentYaml, opts.cartridgeId, opts.newTag),
+      opts.cartridgeId, opts.newCommit,
+    )
     const newSha = await createBlob(token, opts.targetRepo, newYaml)
     treeEntries.push({
       path: 'cartridges-registry.yaml',
@@ -262,7 +272,9 @@ export async function createCartridgeInstallPr(
       token, 'GET', `/repos/${opts.targetRepo}/contents/cartridges-registry.yaml?ref=${targetBase}`,
     )
     const currentYaml = Buffer.from(cur.content, 'base64').toString('utf-8')
-    const newYaml = appendRegistryEntry(currentYaml, opts.cartridgeId, opts.cartridgeRepo, sourceRef)
+    // ref に枝名（main）は書かない。先にタグを打ってから呼ぶ（本番は固定タグしか読まない）
+    if (!opts.newTag || !opts.newCommit) throw new Error('初回登録には newTag と newCommit（タグとその40桁）が要ります')
+    const newYaml = appendRegistryEntry(currentYaml, opts.cartridgeId, opts.cartridgeRepo, opts.newTag, opts.newCommit)
     if (newYaml === currentYaml) {
       throw new Error(
         `既に registry に ${opts.cartridgeId} が登録されています。` +

@@ -61,7 +61,7 @@
 
 ```ts
 // サーバー側（Server Component / Server Action）
-import { requireApp, getAdminSupabase } from '@/sdk'
+import { requireApp, createServerSupabase } from '@/sdk'
 
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
@@ -70,8 +70,9 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
   return <div>こんにちは {ctx.actor.actorName} さん</div>
 }
 
-// DB 操作（service-role 相当）
-const supabase = getAdminSupabase()
+// DB 操作（ログイン中の人の権限。RLS が効く。await 必須）
+// マスターキー getAdminSupabase() は manifest に "dataAccess": "privileged" を書いたときだけ
+const supabase = await createServerSupabase()
 const { data, error } = await supabase
   .from('mycart_items')
   .select('id, name, created_at')

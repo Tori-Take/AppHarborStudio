@@ -133,7 +133,7 @@ export function extractSupabaseKeys(projectDir: string): SupabaseKeys {
   } catch (e) {
     // 失敗時は stderr に出力されているかも
     const err = e as { stdout?: Buffer | string; stderr?: Buffer | string }
-    output = ((err.stdout ?? '') + (err.stderr ?? '')).toString()
+    output = String(err.stdout ?? '') + String(err.stderr ?? '')
   }
 
   // テーブル形式の出力から値を抽出

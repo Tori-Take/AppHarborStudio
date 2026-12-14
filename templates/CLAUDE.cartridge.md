@@ -18,7 +18,7 @@ Studio がカートリッジ作成時に SDK スナップショットと規約�
 |---|---|
 | `.appharbor/PLATFORM.md` | AppHarbor の概要 + SDK の使い方 (README) |
 | `.appharbor/SDK-TYPES.ts` | 使える型 (`Actor`, `AppContext`, `CartridgeManifest` 等) |
-| `.appharbor/SDK-API.ts` | 使える関数 (`requireApp`, `getAdminSupabase` 等) |
+| `.appharbor/SDK-API.ts` | 使える関数 (`requireApp`, `createServerSupabase` 等) |
 | `.appharbor/RULES.md` | マルチテナント設計の鉄則 (`organization_id` / RLS) |
 
 これらは **参照専用** (build には node_modules の @appharbor/sdk が使われる)。
@@ -180,11 +180,11 @@ AI が一方的に仕様を決めるのではなく、**対話を通じて開発
 
 1. **ユーザーに伝える**:
    > 「このアプリはデータを保存するため DB 接続が必要です。
-   > 本番デプロイ後、AppHarbor の管理画面で『DB セットアップ』ダイアログから
-   > Supabase に SQL を適用する手順が発生します。」
+   > 本番に出すときは、AppHarbor 本体の `supabase/migrations/` に同じ中身のファイルを足す PR が要ります
+   > （本体の main に入ると本番 DB に自動で当たります）。」
 2. **`db/schema.sql` を実装**: テーブル定義 + RLS ポリシー（後述の規約厳守）
 3. **`manifest.json` の `tables` 配列に作成するテーブル名を全部書く**
-4. **`routes/` から `getAdminSupabase()` で DB アクセス**
+4. **`routes/` から `await createServerSupabase()` で DB アクセス**（マスターキー `getAdminSupabase()` は manifest に `"dataAccess": "privileged"` を書いたときだけ）
 
 Studio のカートリッジ詳細画面に「🗄 このアプリは DB 接続が必要です」というバナーが
 自動表示されるので、開発者にも明示されます。
@@ -484,12 +484,13 @@ export async function deleteAllAction(slug: string) {
 ## DB スキーマ
 
 `db/schema.sql` は Studio 起動時に PGlite に自動適用される。
-本番では AppHarbor 管理画面の「DB セットアップ」ダイアログから Supabase に手動適用する。
+本番へは AppHarbor 本体の `supabase/migrations/` に同じ中身のファイルを足す PR で入れる（main に入ると自動で本番 DB に当たる）。
 
 **必須事項**:
 - すべてのテーブルに `organization_id uuid not null references organizations(id) on delete cascade`
 - すべてのテーブルで `enable row level security`
-- 同一組織のメンバーのみ閲覧・操作できる RLS ポリシーを書く
+- 同一組織のメンバーのみ閲覧・操作できる RLS ポリシーを書く（会社は利用者の表 `profiles` で引く。`auth.jwt()` の会社は使わない）
+- 表の権限は「まず全部閉じて、要るものだけ開ける」（`revoke all … from anon, authenticated` → 要る `grant`）
 - テーブル名は **必ず `{{TABLE_PREFIX}}_` プレフィックス**で始める（衝突回避）
 
 ### ⚠ schema.sql に新しいテーブルを追加したら必ず
@@ -512,14 +513,17 @@ schema.sql は適用されたかどうかも分からなくなる（schema.sql �
 
 ```sql
 alter table {{TABLE_PREFIX}}_items enable row level security;
+revoke all on {{TABLE_PREFIX}}_items from anon, authenticated;
+grant select, insert, update, delete on {{TABLE_PREFIX}}_items to authenticated;
+grant select, insert, update, delete on {{TABLE_PREFIX}}_items to service_role;
 
 drop policy if exists {{TABLE_PREFIX}}_items_select on {{TABLE_PREFIX}}_items;
 create policy {{TABLE_PREFIX}}_items_select on {{TABLE_PREFIX}}_items
-  for select using (
+  for select to authenticated using (
     organization_id in (select organization_id from profiles where id = auth.uid())
   );
 
--- INSERT / UPDATE / DELETE も同様に書く（最低 select は必須）
+-- 足す・直す・消すは自分の行だけ（… and created_by = auth.uid()）。for all は使わない
 ```
 
 ⚠ **やってはいけない**: `current_setting('app.current_organization_id')::uuid`
@@ -531,13 +535,13 @@ permission denied になる（Studio では `set row_security = off` で気づ�
 ### サーバーで一覧表示
 
 ```tsx
-import { requireApp, getAdminSupabase } from '@/sdk'
+import { requireApp, createServerSupabase } from '@/sdk'
 
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
   const ctx = await requireApp(slug, '{{CARTRIDGE_ID}}')
 
-  const supabase = getAdminSupabase()
+  const supabase = await createServerSupabase()
   const { data: items } = await supabase
     .from('{{TABLE_PREFIX}}_items')
     .select('id, name, created_at')
@@ -553,12 +557,12 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
 
 ```ts
 'use server'
-import { getAdminSupabase, requireApp } from '@/sdk'
+import { createServerSupabase, requireApp } from '@/sdk'
 import { revalidatePath } from 'next/cache'
 
 export async function addItem(slug: string, name: string) {
   const ctx = await requireApp(slug, '{{CARTRIDGE_ID}}')
-  const supabase = getAdminSupabase()
+  const supabase = await createServerSupabase()
   await supabase.from('{{TABLE_PREFIX}}_items').insert({
     organization_id: ctx.actor.organizationId,
     name,
